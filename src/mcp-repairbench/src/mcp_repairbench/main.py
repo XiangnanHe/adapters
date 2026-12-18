@@ -21,7 +21,7 @@ def main() -> None:
         "--split",
         choices=["full", "parity"],
         default="full",
-        help="'parity' generates the deterministic parity subset (every 4th case, 15 of 60)",
+        help="'parity' generates the deterministic stratified parity subset (16 of 60 cases)",
     )
     parser.add_argument(
         "--condition",
@@ -35,6 +35,11 @@ def main() -> None:
         default=None,
         help="Local checkout of mcp-repair/mcp-repair-bench at tag v1.0.0 (default: cloned into ~/.cache)",
     )
+    parser.add_argument(
+        "--allow-unpinned",
+        action="store_true",
+        help="Allow a --benchmark-dir that is not the clean v1.0.0 release commit (not for published datasets)",
+    )
     args = parser.parse_args()
 
     adapter = MCPRepairBenchAdapter(
@@ -45,6 +50,7 @@ def main() -> None:
         benchmark_dir=args.benchmark_dir,
         condition=args.condition,
         split=args.split,
+        allow_unpinned=args.allow_unpinned,
     )
     adapter.run()
 

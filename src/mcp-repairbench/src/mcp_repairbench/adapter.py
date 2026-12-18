@@ -6,8 +6,10 @@ One Harbor task is generated per benchmark case (60 in release v1.0.0):
   the case's *buggy* source tree, downloaded from the public v1.0.0 GitHub release and
   checksum-verified at build time. No evaluator code or fixed source is visible to the agent.
 * ``tests/``        upstream's shared runner and the case's ``repro.py`` / ``metadata.json``,
-  unchanged. Harbor mounts them only at verification time.
-* ``solution/``     the oracle installs the upstream *fixed* source tree (same release asset).
+  unchanged, plus a ``Dockerfile`` so grading runs in a separate offline verifier sandbox that
+  receives only the agent's ``/workspace/repo``.
+* ``solution/``     ``fix.patch`` (fixed tree minus buggy tree, built from the release archives
+  and checked to reproduce the fixed tree); the oracle applies it with no network access.
 
 Grading is upstream's own: ``repro.py --variant fixed --repo-dir <repo>`` exits 0 only if the
 repaired behavior and the preservation checks hold (no comparison with the developer patch).
@@ -16,14 +18,18 @@ repaired behavior and the preservation checks hold (no comparison with the devel
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 import shutil
 import subprocess
+import tempfile
+import urllib.request
 from pathlib import Path
 
 BENCHMARK_REPO_URL = "https://github.com/mcp-repair/mcp-repair-bench.git"
 BENCHMARK_TAG = "v1.0.0"
+BENCHMARK_COMMIT = "70e3025ee7008a10fb2d6d30a97cca08bca368d5"
 RELEASE_DOWNLOAD = "https://github.com/mcp-repair/mcp-repair-bench/releases/download/" + BENCHMARK_TAG
 DEFAULT_CONDITION = "issue-only"
 CONDITIONS = {
@@ -40,8 +46,7 @@ DEFAULT_BASE = (
     "RUN python -m pip install --no-cache-dir pytest uv"
 )
 
-# Deterministic parity subset: every 4th case of the sorted case list (15 of 60, 25%).
-PARITY_STRIDE = 4
+PARITY_SIZE = 16
 
 TEMPLATE_DIR = Path(__file__).parent / "task-template"
 CACHE_DIR = Path.home() / ".cache" / "harbor-adapters" / "mcp-repairbench"
@@ -59,6 +64,18 @@ def _render(text: str, values: dict[str, str]) -> str:
 
 def _toml_list(items: list[str]) -> str:
     return "[" + ", ".join(json.dumps(i) for i in items) + "]"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _git(*args: str, cwd: Path) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def _base_and_run(dockerfile: str) -> str:
@@ -100,6 +117,7 @@ class MCPRepairBenchAdapter:
         benchmark_dir: Path | None = None,
         condition: str = DEFAULT_CONDITION,
         split: str = "full",
+        allow_unpinned: bool = False,
         **kwargs,
     ):
         if condition not in CONDITIONS:
@@ -113,12 +131,13 @@ class MCPRepairBenchAdapter:
         self.condition = condition
         self.split = split
         self.benchmark_dir = Path(benchmark_dir) if benchmark_dir else self._clone_benchmark()
+        self._verify_source_pin(allow_unpinned)
 
     # ------------------------------------------------------------------ source
     @staticmethod
     def _clone_benchmark() -> Path:
-        target = CACHE_DIR / f"mcp-repair-bench-{BENCHMARK_TAG}"
-        if not (target / "benchmark" / "manifest.json").is_file():
+        target = CACHE_DIR / f"mcp-repair-bench-{BENCHMARK_COMMIT[:7]}"
+        if not (target / ".git").exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.rmtree(target, ignore_errors=True)
             subprocess.run(
@@ -127,11 +146,79 @@ class MCPRepairBenchAdapter:
             )
         return target
 
-    def _case_ids(self) -> list[str]:
+    def _verify_source_pin(self, allow_unpinned: bool) -> None:
+        """Require the checkout to be the release commit with a clean tree (reproducible tasks)."""
+        head = _git("rev-parse", "HEAD", cwd=self.benchmark_dir)
+        dirty = _git("status", "--porcelain", cwd=self.benchmark_dir)
+        problems = []
+        if head != BENCHMARK_COMMIT:
+            problems.append(f"HEAD is {head}, expected release {BENCHMARK_TAG} commit {BENCHMARK_COMMIT}")
+        if dirty:
+            problems.append("working tree has uncommitted changes")
+        if problems and not allow_unpinned:
+            raise SystemExit(
+                f"benchmark checkout {self.benchmark_dir} is not the pinned release: "
+                + "; ".join(problems)
+                + ". Use a clean checkout of the tag, or pass --allow-unpinned to override."
+            )
+        if problems:
+            print("WARNING (--allow-unpinned): " + "; ".join(problems))
+        self.benchmark_commit = head
+
+    def _load_cases(self) -> list[dict]:
         manifest = json.loads((self.benchmark_dir / "benchmark" / "manifest.json").read_text(encoding="utf-8"))
-        ids = sorted(c["case_id"] for c in manifest["cases"])
+        cases = []
+        for entry in sorted(manifest["cases"], key=lambda c: c["case_id"]):
+            meta = json.loads((self.benchmark_dir / entry["metadata_path"]).read_text(encoding="utf-8"))
+            cases.append(
+                {
+                    "case_id": entry["case_id"],
+                    "repo": meta["provenance"].get("canonical_repo") or meta.get("repo", ""),
+                    "group": meta.get("labels", {}).get("fault_group", ""),
+                }
+            )
+        return cases
+
+    @staticmethod
+    def parity_subset(cases: list[dict], size: int = PARITY_SIZE) -> list[str]:
+        """Deterministic stratified subset: every fault group at least once, then as many
+        distinct repositories as possible (one case per repository, larger repositories first).
+        """
+        chosen: list[str] = []
+        used_repos: set[str] = set()
+
+        def pick(candidates: list[dict]) -> None:
+            for case in candidates:
+                if case["repo"] not in used_repos and case["case_id"] not in chosen:
+                    chosen.append(case["case_id"])
+                    used_repos.add(case["repo"])
+                    return
+            for case in candidates:
+                if case["case_id"] not in chosen:
+                    chosen.append(case["case_id"])
+                    return
+
+        by_group: dict[str, list[dict]] = {}
+        for case in cases:
+            by_group.setdefault(case["group"], []).append(case)
+        for group in sorted(by_group, key=lambda g: (len(by_group[g]), g)):
+            pick(by_group[group])
+
+        by_repo: dict[str, list[dict]] = {}
+        for case in cases:
+            by_repo.setdefault(case["repo"], []).append(case)
+        for repo in sorted(by_repo, key=lambda r: (-len(by_repo[r]), r)):
+            if len(chosen) >= size:
+                break
+            if repo not in used_repos:
+                pick(by_repo[repo])
+        return sorted(chosen)
+
+    def _case_ids(self) -> list[str]:
+        cases = self._load_cases()
+        ids = [c["case_id"] for c in cases]
         if self.split == "parity":
-            ids = ids[::PARITY_STRIDE]
+            ids = self.parity_subset(cases)
         if self.task_ids:
             wanted = set(self.task_ids)
             ids = [i for i in ids if i in wanted or _sanitize(i) in wanted]
@@ -149,23 +236,80 @@ class MCPRepairBenchAdapter:
         with path.open(encoding="utf-8", newline="") as handle:
             return {(row["case_id"], row["variant"]): row for row in csv.DictReader(handle)}
 
+    # ------------------------------------------------------------------ assets
+    def _fetch_asset(self, asset: dict[str, str]) -> Path:
+        """Download one release asset into the cache and verify its SHA-256."""
+        cached = CACHE_DIR / "assets" / asset["asset_name"]
+        if cached.is_file() and _sha256(cached) == asset["asset_sha256"]:
+            return cached
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        partial = cached.with_suffix(".part")
+        with urllib.request.urlopen(f"{RELEASE_DOWNLOAD}/{asset['asset_name']}") as response, partial.open("wb") as out:
+            shutil.copyfileobj(response, out)
+        if _sha256(partial) != asset["asset_sha256"]:
+            partial.unlink(missing_ok=True)
+            raise SystemExit(f"checksum mismatch for {asset['asset_name']}")
+        partial.replace(cached)
+        return cached
+
+    def _build_fix_patch(self, case_id: str, asset: dict[str, str], buggy_sha: str, fixed_sha: str) -> tuple[bytes, bool]:
+        """Return (patch, reproduces_fixed_tree): git patch turning the buggy tree into the fixed tree."""
+        archive = self._fetch_asset(asset)
+        with tempfile.TemporaryDirectory(prefix="mcprb-") as tmp:
+            root = Path(tmp)
+            subprocess.run(["tar", "-xf", str(archive), "-C", tmp, "buggy.tar.gz", "fixed.tar.gz"], check=True)
+            if _sha256(root / "buggy.tar.gz") != buggy_sha or _sha256(root / "fixed.tar.gz") != fixed_sha:
+                raise SystemExit(f"{case_id}: inner archive checksum mismatch")
+            for name, directory in (("buggy.tar.gz", "a"), ("fixed.tar.gz", "b")):
+                (root / directory).mkdir()
+                subprocess.run(["tar", "-xzf", str(root / name), "-C", str(root / directory)], check=True)
+            diff = subprocess.run(
+                ["git", "diff", "--no-index", "--binary", "--no-renames", "--full-index", "a", "b"],
+                cwd=root,
+                capture_output=True,
+            )
+            if diff.returncode not in (0, 1):
+                raise SystemExit(f"{case_id}: git diff failed: {diff.stderr.decode(errors='replace')}")
+            patch = diff.stdout
+            # Check: applying the patch to the buggy tree must reproduce the fixed tree.
+            shutil.copytree(root / "a", root / "check", symlinks=True)
+            (root / "fix.patch").write_bytes(patch)
+            applied = subprocess.run(
+                ["git", "apply", "--binary", "--whitespace=nowarn", "-p2", str(root / "fix.patch")],
+                cwd=root / "check",
+                capture_output=True,
+            )
+            same = applied.returncode == 0 and subprocess.run(
+                ["diff", "-rq", str(root / "check"), str(root / "b")], capture_output=True
+            ).returncode == 0
+        return patch, same
+
     # --------------------------------------------------------------- generation
     def run(self) -> None:
         assets = self._asset_index()
         archives = self._archive_index()
         case_ids = self._case_ids()
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        mismatches = []
         for case_id in case_ids:
-            self._generate_task(case_id, assets[case_id], archives)
+            ok = self._generate_task(case_id, assets[case_id], archives)
+            if ok is False:
+                mismatches.append(case_id)
         print(f"Generated {len(case_ids)} task(s) in {self.output_dir}")
+        if mismatches:
+            print("WARNING: fix.patch did not reproduce the fixed tree exactly for: " + ", ".join(mismatches))
 
-    def _generate_task(self, case_id: str, asset: dict[str, str], archives: dict) -> None:
-        task_id = _sanitize(case_id)
-        task_dir = self.output_dir / task_id
+    def _task_name(self, case_id: str) -> str:
+        name = _sanitize(case_id)
+        return name if self.condition == DEFAULT_CONDITION else f"{name}-{self.condition}"
+
+    def _generate_task(self, case_id: str, asset: dict[str, str], archives: dict) -> bool | None:
+        task_name = self._task_name(case_id)
+        task_dir = self.output_dir / task_name
         if task_dir.exists():
             if not self.overwrite:
-                print(f"skip {task_id} (exists; use --overwrite)")
-                return
+                print(f"skip {task_name} (exists; use --overwrite)")
+                return None
             shutil.rmtree(task_dir)
         shutil.copytree(TEMPLATE_DIR, task_dir)
 
@@ -179,28 +323,43 @@ class MCPRepairBenchAdapter:
         keywords = ["mcp", "bug-repair"] + ([_sanitize(group)] if group else [])
 
         values = {
-            "TASK_ID": task_id,
+            "TASK_NAME": task_name,
             "CASE_ID": case_id,
+            "CONDITION": self.condition,
             "REPOSITORY": task_input["repository"],
             "KEYWORDS": _toml_list(keywords),
             "PROBLEM_STATEMENT": task_input[field].strip(),
             "ASSET_URL": f"{RELEASE_DOWNLOAD}/{asset['asset_name']}",
             "ASSET_SHA256": asset["asset_sha256"],
             "BUGGY_SHA256": buggy["archive_sha256"],
-            "FIXED_SHA256": fixed["archive_sha256"],
-            "BUGGY_REVISION": buggy["revision"],
             "FIXED_REVISION": fixed["revision"],
+            "BENCHMARK_COMMIT": self.benchmark_commit,
         }
+        values["BASE_AND_RUN"] = _base_and_run(
+            (bench / "evaluator" / "cases" / case_id / "Dockerfile").read_text(encoding="utf-8")
+        )
 
-        case_dockerfile = (bench / "evaluator" / "cases" / case_id / "Dockerfile").read_text(encoding="utf-8")
-        values["BASE_AND_RUN"] = _base_and_run(case_dockerfile)
-
-        for relative in ("task.toml", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh"):
+        for relative in (
+            "task.toml",
+            "instruction.md",
+            "environment/Dockerfile",
+            "solution/solve.sh",
+            "tests/test.sh",
+            "tests/Dockerfile",
+        ):
             path = task_dir / relative
             path.write_text(_render(path.read_text(encoding="utf-8"), values), encoding="utf-8")
         for script in (task_dir / "solution" / "solve.sh", task_dir / "tests" / "test.sh"):
             script.chmod(0o755)
 
-        # Upstream evaluator, unchanged, mounted by Harbor only at verification time.
+        patch, same = self._build_fix_patch(case_id, asset, buggy["archive_sha256"], fixed["archive_sha256"])
+        (task_dir / "solution" / "fix.patch").write_bytes(patch)
+
+        # Upstream evaluator, unchanged; Harbor mounts it only in the separate verifier sandbox.
         shutil.copytree(bench / "evaluator" / "shared", task_dir / "tests" / "shared")
-        shutil.copytree(bench / "evaluator" / "cases" / case_id, task_dir / "tests" / "case", ignore=shutil.ignore_patterns("Dockerfile"))
+        shutil.copytree(
+            bench / "evaluator" / "cases" / case_id,
+            task_dir / "tests" / "case",
+            ignore=shutil.ignore_patterns("Dockerfile"),
+        )
+        return same

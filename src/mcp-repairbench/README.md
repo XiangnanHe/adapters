@@ -18,9 +18,12 @@
 - Pins the benchmark at tag `v1.0.0` (commit `70e3025`) and clones it into `~/.cache` on first use, or reads a local checkout via `--benchmark-dir`.
 - Buggy source: downloaded at image build time from the public v1.0.0 GitHub release asset and verified by SHA-256. No evaluator code or fixed source is in the agent's container.
 - Verification: upstream's `shared/case_runner.py` and the case's `repro.py` run unchanged from `/tests` (mounted only at verification time) in upstream's `--variant fixed --repo-dir` mode. Reward 1 only if the evaluator exits 0, otherwise 0.
-- Oracle: `solution/solve.sh` replaces the tree with the released fixed archive (checksum-verified).
+- Oracle: `solution/fix.patch` (fixed tree minus buggy tree) is generated from the release archives, and the adapter checks that applying it to the buggy tree reproduces the fixed tree exactly. `solve.sh` applies it with `git apply`; no network is needed.
+- Isolation: the agent phase allows only LLM API hosts (`network_mode = "allowlist"`). Grading runs in a separate verifier sandbox (`environment_mode = "separate"`, `tests/Dockerfile`) that receives only the agent's `/workspace/repo` (including its baseline `.git`) as an artifact.
+- Grading outcome: reward 1 only when the upstream evaluator exits 0; reward 0 when it ran and rejected the candidate; if the evaluator cannot start (missing runner, import failure, missing artifact) `test.sh` writes no reward, so the trial is an error, not a failed repair.
 - Environment: per-case base image and system packages are taken from the upstream case Dockerfile (python 3.12 for most cases, 3.11 for case 70, nodejs for case 114); `curl` is added for the download.
-- `--condition issue-only|specified` selects the agent-visible text (default `issue-only`). `--split parity` writes a deterministic 15-task subset (every 4th case in sorted order).
+- `--condition issue-only|specified` selects the agent-visible text (default `issue-only`). `--split parity` writes a deterministic 16-task subset that covers all 8 fault groups and 16 of the 25 repositories (one case per repository; see `MCPRepairBenchAdapter.parity_subset`). Task names for `--condition specified` carry a `-specified` suffix so both conditions can coexist.
+- The benchmark checkout must be the clean `v1.0.0` commit (`70e3025ee7008a10fb2d6d30a97cca08bca368d5`); otherwise generation stops unless `--allow-unpinned` is passed. The commit is recorded in each `task.toml`.
 
 ## Generated Task Structure
 
@@ -137,11 +140,11 @@ Available flags:
 
 ## Comparison with Original Benchmark (Parity)
 
-Parity has not been run yet. Plan (pending maintainer approval): 15-task subset (`--split parity`), 3 runs per side, scores reported as mean ± sample SEM.
+Parity has not been run yet. Plan (pending maintainer approval): 16-task stratified subset (`--split parity`), 3 runs per side, scores reported as mean ± sample SEM. Agent, exact model ID, upstream harness and input condition (`issue-only` by default) will be filled in once agreed.
 
 | Agent | Model | Metric | Runs | Dataset Size | Original (mean ± SEM) | Harbor (mean ± SEM) |
 |-------|-------|--------|------|--------------|-----------------------|---------------------|
-| TODO | TODO | resolved rate | 3 | 15 (25%) | TODO | TODO |
+| TODO | TODO | resolved rate | 3 | 16 (26.7%) | TODO | TODO |
 
 Oracle: 60/60 tasks reach reward 1.0 (0 exceptions).
 
@@ -151,7 +154,10 @@ Oracle: 60/60 tasks reach reward 1.0 (0 exceptions).
 - The agent's container includes a baseline git commit of the buggy tree so agents can use `git diff`; the upstream evaluator reads `MCP_BENCH_SOURCE.json`, not git state.
 - Prompt: the instruction wraps the upstream agent-visible text with a short framing paragraph (repo location, fix in place). The original text is unchanged.
 - Resource limits and timeouts (agent 1800 s, verifier 900 s, 2 CPUs, 4 GB) are adapter choices, not benchmark values.
-- TODO: record the one case whose upstream buggy variant returns exit code 1 (per the upstream release index) and confirm how it behaves under `nop`.
+- Case 0052 is also the case whose upstream buggy variant exits with code 1; per upstream's `docs/PRE_RELEASE_CASE_0052_CORRECTION.md` this is intended, and the release gate records the buggy variant failing and the fixed variant passing for all 60 cases. Because this adapter replaces its environment, the `nop` agent should be run on it to confirm the oracle still discriminates.
+- The verifier sandbox has network access. Most evaluators run offline, but cases such as `case_0210_milvus_sse_port` and `case_0211_neo4j_fakeredis_startup` install pinned dependencies with `uv` at verification time; upstream avoids this by pre-warming its published images, which this adapter does not rebuild. The agent phase, by contrast, is restricted to LLM API hosts.
+- The agent's `/workspace/repo` is handed to the verifier including its baseline `.git` directory, because the upstream runner falls back to git metadata for trees without `MCP_BENCH_SOURCE.json` (for example `case_0027_pip_system_certs_stdout`).
+- The unpatched upstream Docker images are linux/arm64 only; this adapter instead rebuilds each environment from the upstream Dockerfile's base image and package steps, which are multi-arch.
 
 ## Installation / Prerequisites
 
