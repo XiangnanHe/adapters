@@ -4,13 +4,17 @@
     "agent": "<agent>@<version>",
     "model": "<model>",
     "date": "YYYY-MM-DD",
-    "adapted_benchmark_size": null,
-    "parity_benchmark_size": null,
+    "adapted_benchmark_size": 60,
+    "parity_benchmark_size": 16,
     "number_of_runs": null,
     "notes": null,
     "original_parity_repo": null,
-    "adapter_pr": [],
-    "dataset_pr": [],
+    "adapter_pr": [
+      "https://github.com/harbor-index/adapters/pull/120"
+    ],
+    "dataset_pr": [
+      "https://github.com/harbor-framework/harbor-datasets/pull/381"
+    ],
     "parity_pr": [],
     "metrics": [
       {
