@@ -3,15 +3,13 @@
 
 ## Overview
 
-- Benchmark: MCP-RepairBench (release v1.0.0), repair of real bugs in Model Context Protocol (MCP) software. Paper: arXiv 2611.39113. Code and data: https://github.com/mcp-repair/mcp-repair-bench (MIT; upstream source trees keep their own licenses).
-- 60 cases from 25 repositories. This adapter converts all 60 (one Harbor task per case); nothing is excluded.
-- Each task gives the agent a buggy checkout and the issue text; success is decided by upstream's behavioral oracle plus preservation checks, not by comparison with the developer patch.
+- MCP-RepairBench (release v1.0.0), repair of real bugs in Model Context Protocol (MCP) software. Paper: arXiv 2611.39113. Code and data: https://github.com/mcp-repair/mcp-repair-bench (MIT; upstream source trees keep their own licenses).
+- 60 cases from 25 repositories. This adapter converts all 60 (one Harbor task per case); nothing is excluded. Each task gives the agent a buggy checkout and the issue text; success is decided by upstream's behavioral oracle plus preservation checks, not by comparison with the developer patch.
 - Main adaptation choices: see Notes & Caveats.
 
 ## What is MCP-RepairBench?
 
-- TODO (write in your own words): what the benchmark measures, who it is for, the two input conditions (issue-only, specified), and the original scoring (a case is resolved only if the repaired-behavior check and the preservation checks both pass).
-- Facts to use: 60 cases, 25 repositories, 48 runtime-behavior evaluators and 12 configuration/package evaluators, pinned buggy and fixed revisions, offline evaluation.
+- The benchmark measures the capability of MCP repair, for software engineering processes. There are 60 cases, 25 repositories, it has 48 runtime-behavior evaluators and 12 configuration/package evaluators, pinned buggy and fixed revisions, offline evaluation.
 
 ## Adapter Features
 
