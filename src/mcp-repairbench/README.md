@@ -25,100 +25,85 @@
 
 ## Generated Task Structure
 
-Show the on-disk layout produced by this adapter. Replace or extend as needed:
 ```
 mcp-repairbench/
 ├── {task_id}/
-│   ├── task.toml                 # Task configuration
-│   ├── instruction.md            # Task instructions for the agent
-│   ├── environment/              # Container definition
-│   │   └── Dockerfile
-│   ├── solution/                 # Oracle/golden solution (optional if original benchmark doesn't have one)
-│   │   └── solve.sh
-│   └── tests/                    # Test assets and scripts
-│       └── test.sh               # Test execution script
+│   ├── task.toml                 # Task configuration (agent and verifier network policy, artifacts)
+│   ├── instruction.md            # Bug report and where the repository lives
+│   ├── environment/
+│   │   └── Dockerfile            # Agent sandbox: buggy source tree from the v1.0.0 release
+│   ├── solution/
+│   │   ├── solve.sh              # Oracle: applies fix.patch
+│   │   └── fix.patch             # Fixed tree minus buggy tree
+│   └── tests/
+│       ├── Dockerfile            # Separate verifier sandbox
+│       ├── test.sh               # Runs the upstream evaluator and writes the reward
+│       ├── shared/               # Upstream runner (case_runner.py), unchanged
+│       └── case/                 # Upstream repro.py and metadata.json for this case
 ```
 
-And make sure your adapter code has a task-template directory that includes these files, even if they are empty or dummy. The adapter reads from the `task-template/` directory to replace/add contents and generate task directories correspondingly.
+Task IDs look like `case-0001-django-stateless-session`. Tasks generated with `--condition specified` end in `-specified`.
 
-The adapter is scaffolded as a Python package via `uv init --package`. A typical adapter code directory looks as follows:
+The adapter code lives in `src/mcp-repairbench/`:
 ```
-adapters/mcp-repairbench/
+src/mcp-repairbench/
 ├── README.md
 ├── adapter_metadata.json
 ├── parity_experiment.json
 ├── pyproject.toml
+├── run_mcp-repairbench.yaml          # Oracle run over the full dataset
+├── run_mcp-repairbench_parity.yaml   # Proposed parity run
 └── src/mcp_repairbench/
     ├── __init__.py
-    ├── adapter.py
-    ├── main.py
-    └── task-template/
-        ├── task.toml
-        ├── instruction.md
-        ├── environment/
-        │   └── Dockerfile
-        ├── solution/
-        │   └── solve.sh
-        └── tests/
-            └── test.sh
+    ├── adapter.py                    # MCPRepairBenchAdapter
+    ├── main.py                       # CLI
+    └── task-template/                # task.toml, instruction.md, environment/, solution/, tests/
 ```
 
-> **Note:** `adapter.py` should define a `<Benchmark>Adapter` class with a `run()` method if possible; `main.py` constructs the adapter and calls `run()` through the standard CLI flags.
-
-
 ## Run Evaluation / Harness
-Harbor Registry & Datasets makes running adapter evaluation easy and flexible.
 
 ### Running with Datasets Registry
 
- Simply run
+Once the dataset is published, run:
 
 ```bash
-# Use oracle agent (reference solution)
-uv run harbor run -d mcp-repairbench
+# Oracle agent (reference solution)
+harbor run -d mcp-repair/mcp-repairbench
 
-# Use your specified agent and model
-uv run harbor run -d mcp-repairbench -a <agent_name> -m "<model_name>"
+# A specific agent and model
+harbor run -d mcp-repair/mcp-repairbench -a <agent_name> -m "<model_name>"
 ```
-from the harbor root to evaluate on the entire dataset.
 
-> [For adapter creators]: You will need to (1) upload the prepared task directories to https://github.com/laude-institute/harbor-datasets (2) Add your dataset entries to [registry.json](../../../registry.json) following a similar format as others. Only after all the PRs are merged, can you run the above scripts (otherwise the datasets are not yet registered). At development time, use the scripts below to run experiments.
-
-However, if you choose to prepare the task directories locally and/or with custom versions/subsets for evaluation, you may either use `harbor run` or `harbor trial`. Instructions for using the adapter code to prepare task directories are provided in the [Usage](#usage-create-task-directories) session.
+Until then, generate the tasks locally (see [Usage](#usage-create-task-directories)) and use `-p` as below.
 
 ### Using Job Configurations
-The example configuration file(s) for the adapter is provided under `harbor/adapters/mcp-repairbench`. You may either use `-c path/to/configuration.yaml` or `-p path/to/dataset` to run evaluation on the entire benchmark after preparing the task directories locally.
 
-> [For adapter creators]: Please specify the file(s), e.g., `run_mcp-repairbench.yaml`, `run_mcp-repairbench-python.yaml` for subsets/versions. Examples of config yaml can be seen from [harbor/examples/configs](../../../examples/configs/).
+The configuration files are in `src/mcp-repairbench/`. From the repository root:
 
 ```bash
-# From the repository root
-# Run a job with the default adapter configuration
-uv run harbor run -c adapters/mcp-repairbench/run_mcp-repairbench.yaml -a <agent_name> -m "<model_name>"
+# Default configuration (oracle agent) on the locally generated dataset
+harbor run -c src/mcp-repairbench/run_mcp-repairbench.yaml
 
-# Or run a job without configuration yaml but instead with locally prepared dataset path
-uv run harbor run -p datasets/mcp-repairbench -a <agent_name> -m "<model_name>"
+# Without a configuration file, using a locally generated dataset
+harbor run -p datasets/mcp-repairbench -a <agent_name> -m "<model_name>"
 
 # Resume a previously started job
-uv run harbor job resume -p /path/to/jobs/directory
+harbor job resume -p /path/to/jobs/directory
 ```
 
-Results are saved in the `jobs/` directory by default (configurable via `jobs_dir` in the YAML config).
+Results are saved in `jobs/` by default (configurable via `jobs_dir` in the YAML config).
 
 ### Running Individual Trial
 
-For quick testing or debugging a single task:
-
 ```bash
-# Run a single task with oracle (pre-written solution)
-uv run harbor trial start -p datasets/mcp-repairbench/<task_id>
+# One task with the oracle
+harbor trial start -p datasets/mcp-repairbench/<task_id> -a oracle
 
-# Run a single task with a specific agent and model
-uv run harbor trial start -p datasets/mcp-repairbench/<task_id> -a <agent_name> -m "<model_name>"
+# One task with a specific agent and model
+harbor trial start -p datasets/mcp-repairbench/<task_id> -a <agent_name> -m "<model_name>"
 ```
 
-Trial outputs are saved in the `trials/` directory by default (configurable via `--trials-dir`).
-
+Trial outputs are saved in `trials/` by default (configurable via `--trials-dir`).
 
 ## Usage: Create Task Directories
 
