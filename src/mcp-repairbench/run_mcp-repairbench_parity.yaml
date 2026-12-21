@@ -1,6 +1,7 @@
-# PROPOSED Harbor-side parity run for MCP-RepairBench. Not final: the agent, exact model ID,
-# agent version and API host must be confirmed by the maintainers before any run (Step 4 of the
-# adapter guide). Values marked TODO are placeholders, not decisions.
+# Harbor-side parity run for MCP-RepairBench (proposed plan: claude-code + claude-haiku-5-5,
+# 16-task stratified subset, issue-only, 3 runs per side). Run only after the maintainers
+# confirm the plan (Step 4 of the adapter guide). The original side runs the same agent, model,
+# prompt and limits through scripts/parity_run.py in the upstream fork (harbor-parity branch).
 #
 # Generate the 16-task parity subset first (stratified: all 8 fault groups, 16 of 25 repos):
 #   cd src/mcp-repairbench
@@ -26,22 +27,16 @@ environment:
   force_build: true
   delete: true
   env:
-    # TODO: confirm with maintainers how the parity API is exposed (base URL and key variable).
-    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-    ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}   # personal key; source it from ~/.config/harbor-parity/anthropic.env
     # DAYTONA_API_KEY: ${DAYTONA_API_KEY}
 
 agents:
-  # TODO: agent and model are the recommended defaults, pending approval. Pin the agent version
-  # (avoid "latest") and use the exact dated model ID, identical on both sides.
+  # Pin the agent version and use the identical model ID on both sides.
   - name: claude-code
-    model_name: TODO-exact-deepseek-v4.1-flash-model-id
+    model_name: anthropic/claude-haiku-5-5
     kwargs:
-      version: TODO-pinned-claude-code-version
-    # The agent phase only reaches api.anthropic.com and api.openai.com by default (task.toml).
-    # Add the parity API host here once known, for example the 2077ai endpoint.
-    extra_allowed_hosts:
-      - TODO-parity-api-host
+      version: "2.1.353"
+    # The agent phase reaches api.anthropic.com by default (task.toml allowlist), so no extra hosts.
 
 datasets:
   - path: datasets/mcp-repairbench-parity
