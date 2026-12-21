@@ -27,13 +27,13 @@
           "None"
         ],
         "parity_matching_agents": [
-          "None"
+          "claude-code@2.1.353+claude-haiku-5-5"
         ],
         "parity_unmatching_agents": [
           "None"
         ],
-        "parity_costs": null,
-        "notes": "Parity not yet run. Planned: 16-task stratified subset (--split parity), 3 runs per side. Oracle passed 60/60 on the first design; re-verifying after moving to a patch-based oracle and a separate offline verifier."
+        "parity_costs": "$1",
+        "notes": "Parity on a 16-task stratified subset, 3 runs per side, issue-only. Ranges overlap only at the boundary (original 37.5; Harbor 37.5-43.75). See parity_experiment.json notes for the rate-limit recovery."
       }
     ]
   }

@@ -123,13 +123,32 @@ Available flags:
 
 ## Comparison with Original Benchmark (Parity)
 
-Parity has not been run yet. Plan (pending maintainer approval): 16-task stratified subset (`--split parity`), 3 runs per side, scores reported as mean ± sample SEM. Agent, exact model ID, upstream harness and input condition (`issue-only` by default) will be filled in once agreed.
+Parity compares the Harbor adapter with the upstream benchmark workflow (prepare, repair, evaluate) under the same agent, model, prompt and limits. It ran on a 16-case stratified subset (all 8 fault groups, 16 of 25 repositories; `--split parity`), `issue-only` condition, 3 runs per side. Scores are the resolved rate in percent, mean ± sample SEM.
 
 | Agent | Model | Metric | Runs | Dataset Size | Original (mean ± SEM) | Harbor (mean ± SEM) |
 |-------|-------|--------|------|--------------|-----------------------|---------------------|
-| TODO | TODO | resolved rate | 3 | 16 (26.7%) | TODO | TODO |
+| claude-code@2.1.353 | claude-haiku-5-5 | resolved rate (%) | 3 | 16 (26.7%) | 37.5000 ± 0.0000 | 41.6667 ± 2.0833 |
 
-Oracle: 60/60 tasks reach reward 1.0 (0 exceptions).
+Per-run scores: original 37.5, 37.5, 37.5; Harbor 43.75, 37.5, 43.75. The run ranges overlap, but only at 37.5. Thirteen of 16 tasks give the same number of passes on both sides; the other three differ in both directions (`case_0001`, `case_0028`, `case_0031`). Details and the rate-limit recovery of original run 2 are in `parity_experiment.json`.
+
+Links: [original benchmark](https://github.com/mcp-repair/mcp-repair-bench), [fork with the original-side runner](https://github.com/XiangnanHe/mcp-repair-bench/tree/harbor-parity), [adapter PR](https://github.com/harbor-index/adapters/pull/120), [dataset PR](https://github.com/harbor-framework/harbor-datasets/pull/381). The Hugging Face parity upload is still to do.
+
+Reproduction:
+
+```bash
+# Harbor side: generate the subset, then run it (repeat 3 times with -o jobs/parity-run{1,2,3})
+cd src/mcp-repairbench
+uv run mcp-repairbench --split parity --output-dir /tmp/mcprb_par16
+harbor run -p /tmp/mcprb_par16 -a claude-code -m anthropic/claude-haiku-5-5 --ak version=2.1.353 -n 2 -o jobs/parity-run1
+
+# Original side: fork of mcp-repair/mcp-repair-bench at v1.0.0, branch harbor-parity (needs an arm64 host)
+git clone -b harbor-parity https://github.com/XiangnanHe/mcp-repair-bench && cd mcp-repair-bench
+python3 scripts/parity_run.py run --tasks-dir /tmp/mcprb_par16 --out parity_out/run1 \
+  --model claude-haiku-5-5 --claude-version 2.1.353
+python3 scripts/parity_run.py summarize --out parity_out --glob 'run*'
+```
+
+Both sides need `ANTHROPIC_API_KEY` in the environment.
 
 ## Notes & Caveats
 
