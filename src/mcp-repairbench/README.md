@@ -131,7 +131,7 @@ Parity compares the Harbor adapter with the upstream benchmark workflow (prepare
 
 Per-run scores: original 37.5, 37.5, 37.5; Harbor 43.75, 37.5, 43.75. The run ranges overlap, but only at 37.5. Thirteen of 16 tasks give the same number of passes on both sides; the other three differ in both directions (`case_0001`, `case_0028`, `case_0031`). Details and the rate-limit recovery of original run 2 are in `parity_experiment.json`.
 
-Links: [original benchmark](https://github.com/mcp-repair/mcp-repair-bench), [fork with the original-side runner](https://github.com/XiangnanHe/mcp-repair-bench/tree/harbor-parity), [adapter PR](https://github.com/harbor-index/adapters/pull/120), [dataset PR](https://github.com/harbor-framework/harbor-datasets/pull/381). The Hugging Face parity upload is still to do.
+Links: [original benchmark](https://github.com/mcp-repair/mcp-repair-bench), [fork with the original-side runner](https://github.com/XiangnanHe/mcp-repair-bench/tree/harbor-parity), [adapter PR](https://github.com/harbor-index/adapters/pull/120), [dataset PR](https://github.com/harbor-framework/harbor-datasets/pull/381). Parity results: [discussion on parity-experiments](https://huggingface.co/datasets/harborframework/parity-experiments/discussions/397), with the files in a [mirror](https://huggingface.co/datasets/Shawn1230/mcp-repairbench-parity) because the shared repo is over the Hugging Face file limit.
 
 Reproduction:
 
