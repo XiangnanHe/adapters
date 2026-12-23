@@ -61,18 +61,25 @@ _WARM_FETCH = (
     "    tar -xzf /tmp/warm/buggy.tar.gz -C /tmp/warm/repo; \\\n"
 )
 UV_WARMUPS = {
+    # case_0210 runs `uv sync --locked`. UV_EXCLUDE_NEWER must NOT be set: it makes uv ignore the lock
+    # file, and --locked then fails. The cache is filled from the fixed tree (the tree the oracle runs).
     "case_0210_milvus_sse_port": (
         "\n# Pre-fill the uv cache with the locked dependencies (case_0210 runs `uv sync --locked`).\n"
-        f"ENV UV_CACHE_DIR=/opt/uv-cache UV_EXCLUDE_NEWER={UV_FREEZE_DATE}\n" + _WARM_FETCH +
-        '    cd /tmp/warm/repo && uv sync --locked --quiet --python "$(command -v python)"; \\\n'
+        "# Best effort: a failed warm-up only leaves the cache cold, it never fails the image build.\n"
+        "ENV UV_CACHE_DIR=/opt/uv-cache\n" + _WARM_FETCH.replace("buggy", "fixed") +
+        '    (cd /tmp/warm/repo && uv sync --locked --quiet --python "$(command -v python)") '
+        '|| echo "uv cache warm-up failed; continuing with a cold cache"; \\\n'
         "    rm -rf /tmp/warm\n\n"
     ),
+    # case_0211 resolves dependencies at verification time, so it is frozen to the release date.
     "case_0211_neo4j_fakeredis_startup": (
         "\n# Pre-fill the uv cache with the frozen issue environment (case_0211 runs `uv pip install`).\n"
+        "# Best effort: a failed warm-up only leaves the cache cold, it never fails the image build.\n"
         f"ENV UV_CACHE_DIR=/opt/uv-cache UV_EXCLUDE_NEWER={UV_FREEZE_DATE}\n" + _WARM_FETCH +
-        '    uv venv --quiet --python "$(command -v python)" /tmp/warm/venv; \\\n'
-        "    VIRTUAL_ENV=/tmp/warm/venv uv pip install --quiet /tmp/warm/repo/servers/mcp-neo4j-cypher "
-        '"fastmcp<=2.14.6" pydocket==0.18.2 fakeredis==2.35.0; \\\n'
+        '    (uv venv --quiet --python "$(command -v python)" /tmp/warm/venv '
+        "&& VIRTUAL_ENV=/tmp/warm/venv uv pip install --quiet /tmp/warm/repo/servers/mcp-neo4j-cypher "
+        '"fastmcp<=2.14.6" pydocket==0.18.2 fakeredis==2.35.0) '
+        '|| echo "uv cache warm-up failed; continuing with a cold cache"; \\\n'
         "    rm -rf /tmp/warm\n\n"
     ),
 }
@@ -365,6 +372,10 @@ class MCPRepairBenchAdapter:
             "BENCHMARK_COMMIT": self.benchmark_commit,
         }
         values["VERIFIER_NETWORK"] = "public" if case_id in UV_WARMUPS else "no-network"
+        values["VERIFIER_ENV"] = (
+            f'\n[verifier.env]\nUV_EXCLUDE_NEWER = "{UV_FREEZE_DATE}"\n'
+            if case_id == "case_0211_neo4j_fakeredis_startup" else ""
+        )
         values["VERIFIER_WARMUP"] = _render(UV_WARMUPS.get(case_id, ""), values)
         values["BASE_AND_RUN"] = _base_and_run(
             (bench / "evaluator" / "cases" / case_id / "Dockerfile").read_text(encoding="utf-8")

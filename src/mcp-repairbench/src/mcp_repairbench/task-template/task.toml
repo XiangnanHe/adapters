@@ -37,11 +37,7 @@ timeout_sec = 900.0
 environment_mode = "separate"
 network_mode = "{{VERIFIER_NETWORK}}"
 
-# Pin what the two cases that install packages at verification time can resolve to: nothing newer
-# than the benchmark's release freeze (manifest finalized_at 2026-07-16). Harmless for other cases.
-[verifier.env]
-UV_EXCLUDE_NEWER = "2026-07-16T00:00:00Z"
-
+{{VERIFIER_ENV}}
 [verifier.environment]
 build_timeout_sec = 900.0
 cpus = 2
