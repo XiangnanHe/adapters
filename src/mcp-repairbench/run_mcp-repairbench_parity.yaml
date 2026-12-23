@@ -1,7 +1,7 @@
-# Harbor-side parity run for MCP-RepairBench (proposed plan: claude-code + claude-haiku-5-5,
-# 16-task stratified subset, issue-only, 3 runs per side). Run only after the maintainers
-# confirm the plan (Step 4 of the adapter guide). The original side runs the same agent, model,
-# prompt and limits through scripts/parity_run.py in the upstream fork (harbor-parity branch).
+# Harbor-side parity run for MCP-RepairBench: claude-code 2.1.353 + claude-haiku-5-5, 16-task
+# stratified subset (--split parity), issue-only, 3 runs per side (results in parity_experiment.json).
+# The original side ran the same agent, model, prompt and limits through scripts/parity_run.py in
+# the upstream fork (harbor-parity branch).
 #
 # Generate the 16-task parity subset first (stratified: all 8 fault groups, 16 of 25 repos):
 #   cd src/mcp-repairbench

@@ -1,7 +1,7 @@
 [project]
 name = "harbor-mcp-repairbench-adapter"
 version = "0.1.0"
-description = "Add your description here"
+description = "Harbor adapter for MCP-RepairBench (real bug-repair cases from MCP software)"
 readme = "README.md"
 authors = [
     { name = "Xiangnan He" }

@@ -48,6 +48,35 @@ DEFAULT_BASE = (
 
 PARITY_SIZE = 16
 
+# The only two cases whose evaluator installs packages with uv at verification time. Their verifier
+# keeps network access, pins what uv may resolve (UV_EXCLUDE_NEWER, also set in task.toml) and starts
+# with a pre-filled uv cache so a slow connection cannot hit the evaluator's own 240 s timeout.
+UV_FREEZE_DATE = "2026-07-16T00:00:00Z"
+_WARM_FETCH = (
+    "RUN set -eux; \\\n"
+    "    mkdir -p /tmp/warm/repo; \\\n"
+    '    curl -fsSL -o /tmp/warm/asset.tar "{{ASSET_URL}}"; \\\n'
+    '    echo "{{ASSET_SHA256}}  /tmp/warm/asset.tar" | sha256sum -c -; \\\n'
+    "    tar -xf /tmp/warm/asset.tar -C /tmp/warm buggy.tar.gz; \\\n"
+    "    tar -xzf /tmp/warm/buggy.tar.gz -C /tmp/warm/repo; \\\n"
+)
+UV_WARMUPS = {
+    "case_0210_milvus_sse_port": (
+        "\n# Pre-fill the uv cache with the locked dependencies (case_0210 runs `uv sync --locked`).\n"
+        f"ENV UV_CACHE_DIR=/opt/uv-cache UV_EXCLUDE_NEWER={UV_FREEZE_DATE}\n" + _WARM_FETCH +
+        '    cd /tmp/warm/repo && uv sync --locked --quiet --python "$(command -v python)"; \\\n'
+        "    rm -rf /tmp/warm\n\n"
+    ),
+    "case_0211_neo4j_fakeredis_startup": (
+        "\n# Pre-fill the uv cache with the frozen issue environment (case_0211 runs `uv pip install`).\n"
+        f"ENV UV_CACHE_DIR=/opt/uv-cache UV_EXCLUDE_NEWER={UV_FREEZE_DATE}\n" + _WARM_FETCH +
+        '    uv venv --quiet --python "$(command -v python)" /tmp/warm/venv; \\\n'
+        "    VIRTUAL_ENV=/tmp/warm/venv uv pip install --quiet /tmp/warm/repo/servers/mcp-neo4j-cypher "
+        '"fastmcp<=2.14.6" pydocket==0.18.2 fakeredis==2.35.0; \\\n'
+        "    rm -rf /tmp/warm\n\n"
+    ),
+}
+
 TEMPLATE_DIR = Path(__file__).parent / "task-template"
 CACHE_DIR = Path.home() / ".cache" / "harbor-adapters" / "mcp-repairbench"
 
@@ -335,6 +364,8 @@ class MCPRepairBenchAdapter:
             "FIXED_REVISION": fixed["revision"],
             "BENCHMARK_COMMIT": self.benchmark_commit,
         }
+        values["VERIFIER_NETWORK"] = "public" if case_id in UV_WARMUPS else "no-network"
+        values["VERIFIER_WARMUP"] = _render(UV_WARMUPS.get(case_id, ""), values)
         values["BASE_AND_RUN"] = _base_and_run(
             (bench / "evaluator" / "cases" / case_id / "Dockerfile").read_text(encoding="utf-8")
         )

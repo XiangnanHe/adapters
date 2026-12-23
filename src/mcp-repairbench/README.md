@@ -52,7 +52,7 @@ src/mcp-repairbench/
 ├── parity_experiment.json
 ├── pyproject.toml
 ├── run_mcp-repairbench.yaml          # Oracle run over the full dataset
-├── run_mcp-repairbench_parity.yaml   # Proposed parity run
+├── run_mcp-repairbench_parity.yaml   # Harbor-side parity run (claude-code, claude-haiku-5-5)
 └── src/mcp_repairbench/
     ├── __init__.py
     ├── adapter.py                    # MCPRepairBenchAdapter
@@ -157,15 +157,18 @@ Both sides need `ANTHROPIC_API_KEY` in the environment.
 - Prompt: the instruction wraps the upstream agent-visible text with a short framing paragraph (repo location, fix in place). The original text is unchanged.
 - Resource limits and timeouts (agent 1800 s, verifier 900 s, 2 CPUs, 4 GB) are adapter choices, not benchmark values.
 - Case 0052 is also the case whose upstream buggy variant exits with code 1; per upstream's `docs/PRE_RELEASE_CASE_0052_CORRECTION.md` this is intended, and the release gate records the buggy variant failing and the fixed variant passing for all 60 cases. Because this adapter replaces its environment, I ran the `nop` agent on it as well: `nop` scores 0 on all 60 tasks, including this one, and the oracle scores 60/60.
-- The verifier sandbox has network access. Most evaluators run offline, but cases such as `case_0210_milvus_sse_port` and `case_0211_neo4j_fakeredis_startup` install pinned dependencies with `uv` at verification time; upstream avoids this by pre-warming its published images, which this adapter does not rebuild. The agent phase, by contrast, is restricted to LLM API hosts.
-- The agent's `/workspace/repo` is handed to the verifier including its baseline `.git` directory, because the upstream runner falls back to git metadata for trees without `MCP_BENCH_SOURCE.json` (for example `case_0027_pip_system_certs_stdout`).
+- Verifier network: 58 of 60 cases run with `network_mode = "no-network"`. `case_0210_milvus_sse_port` (`uv sync --locked`) and `case_0211_neo4j_fakeredis_startup` (`uv pip install`) install packages at verification time, so their verifier keeps network access. To make them robust, their verifier image pre-fills the uv cache from the buggy tree's lock file and requirements, and `UV_EXCLUDE_NEWER=2026-07-16T00:00:00Z` (the benchmark's release freeze) stops unpinned transitive dependencies from drifting. The agent phase is restricted to LLM API hosts.
+- The agent's `/workspace/repo` is handed to the verifier including its baseline `.git` directory. The upstream runner reads `MCP_BENCH_SOURCE.json` and only falls back to git metadata when that file is missing from the tree. Both archives of `case_0027_pip_system_certs_stdout` contain the file, yet in an early run the handed-over tree for that case lacked it and the runner called `git rev-parse`; I did not isolate the cause, and kept the `.git` handoff as a safeguard.
 - The unpatched upstream Docker images are linux/arm64 only; this adapter instead rebuilds each environment from the upstream Dockerfile's base image and package steps, which are multi-arch.
-- **Failure semantics.** Upstream defines success only as `run_case.py evaluate` exiting 0 ("exit status zero means the candidate satisfies the case oracle"); it does not separate a rejected repair from other nonzero exits. The adapter keeps that definition for everything that runs after the preflight checks: reward 1 when the evaluator exits 0, reward 0 otherwise. Failures the adapter can identify before the evaluator runs (no interpreter, missing runner or case files, missing `/workspace/repo`, runner import failure) write no reward, so the trial is an error and not a score. After the preflight, an evaluator that dies on a dependency or network problem is still scored 0. This can only affect cases that install dependencies at verification time (`case_0210_milvus_sse_port`, `case_0211_neo4j_fakeredis_startup`); neither is in the parity subset, and all 60 oracle runs and 60 `nop` runs finished without such failures.
+- **Failure semantics.** Upstream defines success only as `run_case.py evaluate` exiting 0 ("exit status zero means the candidate satisfies the case oracle"); it does not separate a rejected repair from other nonzero exits. The adapter keeps that definition for everything that runs after the preflight checks: reward 1 when the evaluator exits 0 **and** its last JSON result confirms the expected behavior (`tests/check_result.py` checks `case_id`, `variant`, `reproduced_expected_behavior` and a non-empty `observation`), reward 0 otherwise. The extra check closes a false pass: a candidate that calls `SystemExit(0)` at import time ends the runner with status 0 before it prints a result. Failures the adapter can identify before the evaluator runs (no interpreter, missing runner or case files, missing `/workspace/repo`, runner import failure) write no reward, so the trial is an error and not a score. After the preflight, an evaluator that dies on a dependency or network problem is still scored 0. This can only affect cases that install dependencies at verification time (`case_0210_milvus_sse_port`, `case_0211_neo4j_fakeredis_startup`); neither is in the parity subset, and all 60 oracle runs and 60 `nop` runs finished without such failures.
+- Stale files: verifier logs and the reward are written and collected inside the verifier sandbox; the artifact handoff carries only `/workspace/repo`, and `test.sh` deletes any pre-existing reward or evaluator output first, so a file planted by the agent cannot become the reward.
+- Known limitation: upstream's evaluators import the candidate's code in the evaluator process. A candidate that deliberately forges a complete, well-formed result JSON and exits can still fool the exit-status-plus-result check; this is inherent to the benchmark's evaluator design and is not addressed here.
+- Parity asymmetry: on the original side Claude Code ran in a container with unrestricted network and its WebSearch and WebFetch tools were available; on the Harbor side they cannot reach the web. None of the 48 recorded trajectories per side called either tool.
 
 ## Installation / Prerequisites
 
 - Docker, Python 3.11+, `uv`, and the Harbor CLI (`uv tool install harbor`).
-- Network access at image build and oracle time (GitHub release download).
+- Network access when building images (GitHub release download). The oracle itself applies a local patch and needs no network.
 - The agent container runs with the upstream pinned base images; no GPU needed.
 
 ## Troubleshooting
@@ -188,9 +191,3 @@ Both sides need `ANTHROPIC_API_KEY` in the environment.
 ## Authors & Contributions
 
 Adapter built by Xiangnan He (GitHub: XiangnanHe). Original benchmark by Mina Taraghi, Mohammad Mehdi Morovati and Foutse Khomh.
-
-## Acknowledgement
-
-If you used API keys provided via [adapters/parity_api_instructions.md](../parity_api_instructions.md) for running parity experiments, please include the following acknowledgement:
-
-> API inference compute for running parity tests is generously supported by [2077AI](https://www.2077ai.com/) (https://www.2077ai.com/).
