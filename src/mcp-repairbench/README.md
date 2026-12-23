@@ -117,7 +117,7 @@ Available flags:
 - `--limit` Generate only the first N tasks
 - `--overwrite` Overwrite existing tasks
 - `--task-ids` Only generate specific case ids (for example `case_0001_django_stateless_session`)
-- `--split parity` Generate the 15-task parity subset
+- `--split parity` Generate the 16-task parity subset
 - `--condition` `issue-only` (default) or `specified`
 - `--benchmark-dir` Use a local checkout of mcp-repair/mcp-repair-bench at v1.0.0
 
